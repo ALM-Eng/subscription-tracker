@@ -98,7 +98,7 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
   <div id="tools">
     <h2>All subscriptions</h2>
     <input id="q" type="search" placeholder="Search name, category or account" aria-label="Search">
-    <select id="show" aria-label="Show"><option value="">All billing</option><option value="1">Monthly</option><option value="3">Quarterly</option><option value="12">Annual</option><option value="off">Cancelled</option></select>
+    <select id="show" aria-label="Show"><option value="">All billing</option><option value="1">Monthly</option><option value="3">Quarterly</option><option value="12">Annual</option><option value="10">10 months a year</option><option value="off">Cancelled</option></select>
     <select id="sort" aria-label="Sort"><option value="due">Due soonest</option><option value="cost">Costs most</option><option value="name">Name</option><option value="end">Contract ending</option></select>
     <select id="from" aria-label="Paid from" style="grid-column:1/-1" hidden></select>
   </div>
@@ -125,7 +125,7 @@ form>*{grid-column:1/-1}form>.half{grid-column:auto}
 label{display:grid;gap:5px;font-size:14px;color:var(--soft)}
 label>*{color:var(--ink)}
 input[type=date]{-webkit-appearance:none;appearance:none;display:block}
-fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 legend{font-size:14px;color:var(--soft);padding:0 0 5px}
 fieldset label{position:relative;place-items:center;align-content:center;min-height:48px;border-radius:12px;background:var(--up);color:var(--ink);font-size:15px;cursor:pointer}
 fieldset input{position:absolute;inset:0;opacity:0;min-height:0;height:100%}
@@ -148,7 +148,9 @@ fieldset label:has(:focus-visible){outline:2px solid #fff;outline-offset:2px}
   <fieldset><legend>Billed</legend>
     <label><input type="radio" name="every" value="1" id="e1" checked>Monthly</label>
     <label><input type="radio" name="every" value="3" id="e3">Quarterly</label>
-    <label><input type="radio" name="every" value="12" id="e12">Annually</label></fieldset>
+    <label><input type="radio" name="every" value="12" id="e12">Annually</label>
+    <label><input type="radio" name="every" value="10" id="e10">10 months a year</label></fieldset>
+  <label id="tenl" hidden>First payment each year<select id="ten"></select><span class="soft" id="tenh"></span></label>
   <label class="half"><span id="pl">Price each month (£)</span><input id="price" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
   <label class="half">Next payment<input id="date" type="date"></label>
   <div id="past"><div id="pasth" hidden><p class="soft" style="margin:0 0 8px">This corrects the price for past payments too. Did the price change on a certain date instead?</p><button type="button" id="conv">Yes, set the date it changed</button></div><div id="olds" style="display:grid;gap:8px"></div><button type="button" id="addold">Add a price change</button></div>
@@ -186,7 +188,7 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch((
 {
 const $=i=>document.getElementById(i), DAY=864e5;
 const CATS=['TV and music','Software and apps','Phone and broadband','Insurance','Health and fitness','Motoring','Home','News and reading','Business','Other'];
-const WORD={1:'Monthly',3:'Quarterly',12:'Annual'}, EACH={1:'month',3:'quarter',12:'year'};
+const WORD={1:'Monthly',3:'Quarterly',12:'Annual'}, EACH={10:'month',1:'month',3:'quarter',12:'year'};
 $('cat').innerHTML=CATS.map(c=>`<option>${c}</option>`).join('');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const gbp=p=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(p/100);
@@ -197,9 +199,14 @@ const plus=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
 const fmt=(d,o)=>d.toLocaleDateString('en-GB',o);
 // nth payment counted from the stored date, so a 31st stays a 31st after February
 const nth=(s,n)=>{const a=parse(s.date),m=a.getMonth()+n*s.every,last=new Date(a.getFullYear(),m+1,0).getDate();return new Date(a.getFullYear(),m,Math.min(a.getDate(),last))};
-const nextN=(s,t)=>{const a=parse(s.date);let n=Math.max(0,Math.floor(((t.getFullYear()-a.getFullYear())*12+t.getMonth()-a.getMonth())/s.every)-1);while(nth(s,n)<t)n++;return n};
+// 'ten' is the first month (1 to 12) of ten monthly payments; the two months after them are free, as with council tax
+const MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+$('ten').innerHTML=MON.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('');
+const free=(s,d)=>!!s.ten&&(d.getMonth()+1-s.ten+12)%12>9;
+const bill=s=>s.ten?10:s.every, perYear=s=>s.ten?10:12/s.every, kind=s=>s.ten?'10 months a year':WORD[s.every];
+const nextN=(s,t)=>{const a=parse(s.date);let n=Math.max(0,Math.floor(((t.getFullYear()-a.getFullYear())*12+t.getMonth()-a.getMonth())/s.every)-1);while(nth(s,n)<t||free(s,nth(s,n)))n++;return n};
 const next=s=>nth(s,nextN(s,today()));
-const between=(s,a,b)=>{const r=[];for(let n=nextN(s,a),d;(d=nth(s,n))<b;n++)r.push(d);return r};
+const between=(s,a,b)=>{const r=[];for(let n=nextN(s,a),d;(d=nth(s,n))<b;n++)if(!free(s,d))r.push(d);return r};
 
 const accts=()=>[...new Set(subs.map(s=>s.acct).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const opts=(a,v)=>a.map(([k,t])=>`<option value="${esc(k)}"${k===v?' selected':''}>${esc(t)}</option>`).join('');
@@ -216,7 +223,7 @@ function paid(s){
   const lo=s.start?plus(from,s.every===1?-3:-7):from,a=parse(s.date),r=[];
   let n=Math.floor(((lo.getFullYear()-a.getFullYear())*12+lo.getMonth()-a.getMonth())/s.every)-1;
   for(let d;(d=nth(s,n))<=hi;n++){
-    if(d<lo)continue;
+    if(d<lo||free(s,d))continue;
     if(d<from)d=from;
     if(d>hi)continue;
     const k=iso(d);if(s.gaps.some(g=>k>g.from&&k<g.to))continue;
@@ -283,7 +290,7 @@ function draw(){
   $('empty').hidden=any;$('have').hidden=!any||!!tab;$('top').hidden=!any||!!tab;$('spend').hidden=!any||!tab;$('tabs').hidden=!any;$('backup').hidden=any&&!!tab;$('add').hidden=false;
   if(!any)return;
   if(tab)drawSpend();
-  const year=live.reduce((t,s)=>t+cur(s)*12/s.every,0);
+  const year=live.reduce((t,s)=>t+cur(s)*perYear(s),0);
   $('avg').textContent=gbp(Math.round(year/12));
   $('yr').textContent=`a month on average, ${gbp(year)} a year across ${live.length} active`;
   const t=today(), months=[...Array(12)].map((_,i)=>{
@@ -318,10 +325,10 @@ function drawList(){
   $('from').innerHTML=opts([['','All accounts'],...A.map(a=>['a:'+a,a]),...(gap?[['none','Account not set']]:[])],was);$('from').hidden=!A.length;
   const fr=$('from').value;
   const q=$('q').value.trim().toLowerCase(),w=$('show').value,o=$('sort').value;
-  const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&s.every===+w))&&(!fr||(fr==='none'?!s.acct:'a:'+s.acct===fr))&&(s.name+' '+s.cat+' '+(s.acct||'')).toLowerCase().includes(q));
-  r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='end'?(a.end||'9999').localeCompare(b.end||'9999'):o==='cost'?cur(b)/b.every-cur(a)/a.every:next(a)-next(b))||a.name.localeCompare(b.name));
+  const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&bill(s)===+w))&&(!fr||(fr==='none'?!s.acct:'a:'+s.acct===fr))&&(s.name+' '+s.cat+' '+(s.acct||'')).toLowerCase().includes(q));
+  r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='end'?(a.end||'9999').localeCompare(b.end||'9999'):o==='cost'?cur(b)*perYear(b)-cur(a)*perYear(a):next(a)-next(b))||a.name.localeCompare(b.name));
   $('list').innerHTML=r.map(s=>{const soon=!s.cancelled&&next(s)-today()<=7.1*DAY;
-    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(cur(s))}</span><span class="soft" style="text-align:left">${WORD[s.every]}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${change(s)}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
+    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(cur(s))}</span><span class="soft" style="text-align:left">${kind(s)}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${change(s)}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
   $('none').hidden=r.length>0;
 }
 function toast(msg,fn){clearTimeout(tt);undo=fn;$('toast').firstChild.textContent=msg;$('toast').lastChild.hidden=!fn;$('toast').hidden=false;tt=setTimeout(()=>$('toast').hidden=true,fn?8000:4000)}
@@ -332,13 +339,16 @@ async function run(p,ok){try{await p();ok?.();return true}catch(e){
   if($('dlg').open){$('err').textContent=m;$('err').hidden=false}else toast(m);return false}}
 const put=s=>db.doc('subs/'+s.id).set(body(s));
 
-function each(){$('pl').textContent=$('olds').children.length?'Starting price (£)':`Price each ${EACH[document.querySelector('[name=every]:checked').value]} (£)`}
+function each(){
+  const ten=$('e10').checked,m=+$('ten').value;$('tenl').hidden=!ten;$('tenh').textContent=`No payments in ${MON[(m+9)%12]} and ${MON[(m+10)%12]}.`;
+  $('pl').textContent=$('olds').children.length?'Starting price (£)':`Price each ${EACH[document.querySelector('[name=every]:checked').value]} (£)`;
+}
 function open_(s,v){
   edit=s||null;
   $('dt').textContent=s?'Edit subscription':'Add subscription';
   shownDate=s?iso(next(s)):'';
-  v=v||(s?{name:s.name,every:s.every,price:(steps(s).first/100).toFixed(2),date:shownDate,cat:s.cat,notes:s.notes}:{every:1,date:'',cat:CATS[0]});
-  $('name').value=v.name||'';$('e'+v.every).checked=true;$('price').value=v.price||'';$('date').value=v.date||'';
+  v=v||(s?{name:s.name,every:bill(s),price:(steps(s).first/100).toFixed(2),date:shownDate,cat:s.cat,notes:s.notes}:{every:1,date:'',cat:CATS[0]});
+  $('name').value=v.name||'';$('e'+v.every).checked=true;$('ten').value=s?.ten||4;$('price').value=v.price||'';$('date').value=v.date||'';
   $('cat').value=CATS.includes(v.cat)?v.cat:'Other';$('notes').value=v.notes||'';fillAcct(s?.acct);
   $('err').hidden=true;$('more').hidden=!s;if(s)$('stop').textContent=s.cancelled?'Mark as active':'Mark as cancelled';
   $('start').value=s?.start||'';$('end').value=s?.end||'';$('stopped').value=s?.stopped||'';$('stopl').hidden=!s?.cancelled;
@@ -348,7 +358,7 @@ function open_(s,v){
 const vals=()=>({name:$('name').value,every:+document.querySelector('[name=every]:checked').value,price:$('price').value,date:$('date').value,cat:$('cat').value,notes:$('notes').value});
 $('add').onclick=()=>open_();
 $('close').onclick=()=>$('dlg').close();
-$('f').addEventListener('change',()=>{each();$('cyc').hidden=!edit||vals().every===edit.every});
+$('f').addEventListener('change',()=>{each();$('cyc').hidden=!edit||vals().every===bill(edit)});
 $('price').addEventListener('input',priceEdited);
 $('addold').onclick=()=>row().querySelector('input').focus();
 $('conv').onclick=()=>{const n=money($('price').value);$('price').value=(steps(edit).first/100).toFixed(2);$('pasth').hidden=true;row({pence:n,from:iso(next(edit))}).querySelector('.ou').focus()};
@@ -367,19 +377,20 @@ $('f').onsubmit=async e=>{
   const v=vals(),first=money(v.price),start=$('start').value,end=$('end').value,stopped=$('stopped').value;
   const ch=[...$('olds').children].map(d=>({pence:money(d.querySelector('.op').value),from:d.querySelector('.ou').value})).sort((a,b)=>a.from.localeCompare(b.from));
   const pence=ch.length?ch[ch.length-1].pence:first,past=ch.map((c,i)=>({until:c.from,pence:i?ch[i-1].pence:first}));
-  const bad=!v.name.trim()?['name','Give it a name.']:first===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:ch.some(c=>c.pence===null||!c.from)?['addold','Fill in the new price and date for each price change, or remove it.']:ch.some((c,i)=>i&&c.from===ch[i-1].from)?['addold','Two price changes have the same date.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
+  const ten=v.every===10?+$('ten').value:0;
+  const bad=!v.name.trim()?['name','Give it a name.']:first===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:free({ten},parse(v.date))?['date',`${MON[parse(v.date).getMonth()]} is one of your two free months. Choose the next date you will pay.`]:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:ch.some(c=>c.pence===null||!c.from)?['addold','Fill in the new price and date for each price change, or remove it.']:ch.some((c,i)=>i&&c.from===ch[i-1].from)?['addold','Two price changes have the same date.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
   if(bad){$('err').textContent=bad[1];$('err').hidden=false;$(bad[0]).focus();return}
   const typed=$('newacct').value.trim(),pickd=$('acct').value;
   const acct=pickd==='new'?accts().find(a=>a.toLowerCase()===typed.toLowerCase())||typed:pickd.slice(2);
-  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence,start,end,stopped:edit?.cancelled?stopped:'',past,since:edit?begin({...edit,start:''}):v.date,every:v.every,cat:v.cat,acct,notes:v.notes.trim(),
-    date:edit&&v.date===shownDate&&v.every===edit.every?edit.date:v.date};
+  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence,start,end,stopped:edit?.cancelled?stopped:'',past,since:edit?begin({...edit,start:''}):v.date,every:v.every===10?1:v.every,ten,cat:v.cat,acct,notes:v.notes.trim(),
+    date:edit&&v.date===shownDate&&v.every===bill(edit)?edit.date:v.date};
   $('save').disabled=true;await run(()=>put(s),()=>$('dlg').close());$('save').disabled=false;
 };
 $('stop').onclick=()=>{const s=edit;run(()=>put(s.cancelled?{...s,cancelled:false,stopped:'',gaps:s.stopped&&s.stopped<iso(today())?[...s.gaps,{from:s.stopped,to:iso(today())}]:s.gaps}:{...s,cancelled:true,stopped:iso(today())}),()=>{$('dlg').close();toast(s.cancelled?`${s.name} is active again`:`${s.name} marked as cancelled`,()=>run(()=>put(s)))})};
 $('del').onclick=()=>{const s=edit;run(()=>db.doc('subs/'+s.id).delete(),()=>{$('dlg').close();toast(`${s.name} deleted`,()=>run(()=>put(s)))})};
 $('copy').onclick=async()=>{
   const c=x=>{x=String(x??'');if(/^[=+\-@]/.test(x))x="'"+x;return'"'+x.replace(/"/g,'""')+'"'};
-  const t=[['Name','Price','Billed','Next payment','Category','Paid from','Started','Contract ends','Paid to date','Status','Notes'],...subs.map(s=>[s.name,(cur(s)/100).toFixed(2),WORD[s.every],s.cancelled?'':iso(next(s)),s.cat,s.acct||'',s.start,s.end,(total(paid(s))/100).toFixed(2),s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
+  const t=[['Name','Price','Billed','Next payment','Category','Paid from','Started','Contract ends','Paid to date','Status','Notes'],...subs.map(s=>[s.name,(cur(s)/100).toFixed(2),kind(s),s.cancelled?'':iso(next(s)),s.cat,s.acct||'',s.start,s.end,(total(paid(s))/100).toFixed(2),s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
   try{await navigator.clipboard.writeText(t);toast('Copied. Paste it into a spreadsheet or note.')}catch{toast('Copying was blocked on this device.')}
 };
 $('bk').onclick=async()=>{
@@ -410,7 +421,7 @@ window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.ho
   db.collection('subs').onSnapshot(q=>{
     const day=x=>/^\d{4}-\d\d-\d\d$/.test(x)?x:'',arr=x=>Array.isArray(x)?x:[];
     subs=q.docs.map(d=>({cat:'Other',notes:'',...d.data(),id:d.id})).filter(valid).map(s=>({...s,start:day(s.start),end:day(s.end),stopped:day(s.stopped),since:day(s.since),
-      past:arr(s.past).filter(p=>p&&Number.isFinite(p.pence)&&day(p.until)).sort((a,b)=>a.until.localeCompare(b.until)),gaps:arr(s.gaps).filter(g=>g&&day(g.from)&&day(g.to))}));
+      ten:Number.isInteger(s.ten)&&s.ten>0&&s.ten<13&&s.every===1?s.ten:0,past:arr(s.past).filter(p=>p&&Number.isFinite(p.pence)&&day(p.until)).sort((a,b)=>a.until.localeCompare(b.until)),gaps:arr(s.gaps).filter(g=>g&&day(g.from)&&day(g.to))}));
     if(!q.metadata.fromCache){clearTimeout(slow);note('')}
     if(!q.metadata.fromCache||subs.length){if(!loaded)note('');loaded=true;draw();restore()}
   },()=>{clearTimeout(slow);note('Lost the connection to your list. Close and reopen the page.');$('add').hidden=true});
