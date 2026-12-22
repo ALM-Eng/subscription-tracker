@@ -151,11 +151,11 @@ fieldset label:has(:focus-visible){outline:2px solid #fff;outline-offset:2px}
     <label><input type="radio" name="every" value="12" id="e12">Annually</label></fieldset>
   <label class="half"><span id="pl">Price each month (£)</span><input id="price" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
   <label class="half">Next payment<input id="date" type="date"></label>
+  <div id="past"><div id="pasth" hidden><p class="soft" style="margin:0 0 8px">This corrects the price for past payments too. Did the price change on a certain date instead?</p><button type="button" id="conv">Yes, set the date it changed</button></div><div id="olds" style="display:grid;gap:8px"></div><button type="button" id="addold">Add a price change</button></div>
   <p class="soft" id="cyc" style="margin:0" hidden>Changing this recalculates past payments too. If you switched billing part way through, cancel this one and add a new one to keep the history right.</p>
   <label class="half">Started (optional)<input id="start" type="date"></label>
   <label class="half">Contract ends (optional)<input id="end" type="date"></label>
   <label id="stopl" hidden>Cancelled on<input id="stopped" type="date"></label>
-  <div id="past"><p class="soft" id="pasth" style="margin:0" hidden></p><div id="olds" style="display:grid;gap:8px"></div><button type="button" id="addold">Add an earlier price</button></div>
   <label>Category<select id="cat"></select></label>
   <label>Paid from<select id="acct"></select></label>
   <label id="newl" hidden>Account name<input id="newacct" maxlength="40" autocomplete="off" placeholder="e.g. Joint account"><span class="soft">A nickname is enough. Don't enter account or card numbers.</span></label>
@@ -257,24 +257,21 @@ function drawCost(s){
   $('cost').innerHTML=line(s.start?'Paid in total':'Paid since '+fmt(parse(begin(s)),long),gbp(total(l)))+line('Last 12 months',gbp(total(l.filter(inPeriod('12')))))+yearsOf(l).map(([y,n])=>line(y===today().getFullYear()?y+' so far':y,gbp(n))).join('')
     +(s.cancelled&&!s.stopped?'<p class="soft">Add the date you cancelled to work this out.</p>':!s.start?'<p class="soft">Add a start date to include earlier payments.</p>':'');
 }
-function oldRow(p,auto){
-  const d=document.createElement('div');d.className='old';if(auto)d.dataset.auto=1;
-  d.innerHTML='<label>Price (£)<input inputmode="decimal" class="op" autocomplete="off"></label><label>Until<input type="date" class="ou"></label><button type="button">Remove</button>';
-  d.querySelector('.op').value=p?(p.pence/100).toFixed(2):'';d.querySelector('.ou').value=p?.until||'';
-  d.querySelector('button').onclick=()=>{d.remove();if(auto)noAuto=true;$('pasth').hidden=true};
-  $('olds').append(d);return d;
+// The form shows a starting price then dated changes. Stored as earlier prices ('past') plus the latest price.
+const steps=s=>{const all=[...s.past.map(p=>p.pence),s.pence];return{first:all[0],rows:s.past.map((p,i)=>({from:p.until,pence:all[i+1]}))}};
+// What the next payment will cost
+const cur=s=>s.cancelled?s.pence:priceAt(s,next(s));
+function row(p){
+  const d=document.createElement('div');d.className='old';
+  d.innerHTML='<label>New price (£)<input inputmode="decimal" class="op" autocomplete="off" placeholder="0.00"></label><label>From<input type="date" class="ou"></label><button type="button">Remove</button>';
+  d.querySelector('.op').value=p?.pence!=null?(p.pence/100).toFixed(2):'';d.querySelector('.ou').value=p?.from||'';
+  d.querySelector('button').onclick=()=>{d.remove();each()};
+  $('olds').append(d);each();return d;
 }
-let noAuto=false;
 const money=v=>{const t=v.replace(/[£\s]/g,'').replace(/,(?=\d{3}(\D|$))/g,'');return/^\d+(\.\d{1,2})?$/.test(t)?Math.round(+t*100):null};
-// A changed price keeps the old one for payments already made
 function priceEdited(){
-  if(!edit||edit.cancelled)return;
-  const n=money($('price').value),auto=$('olds').querySelector('[data-auto]');
-  if(n===null)return;
-  if(n===edit.pence){auto?.remove();$('pasth').hidden=true;return}
-  if(auto||noAuto)return;
-  oldRow({pence:edit.pence,until:iso(next(edit))},true);
-  $('pasth').textContent='Your old price is kept for payments before the date below. Change the date if the new price started earlier, or remove it if you are only fixing a mistake.';$('pasth').hidden=false;
+  const n=money($('price').value);
+  $('pasth').hidden=!edit||n===null||n===steps(edit).first||!paid(edit).length||$('olds').children.length>0;
 }
 let db,subs=[],pick=0,edit=null,shownDate='',loaded=false,undo=null,tt,drawnDay='';
 const valid=s=>s&&typeof s.name==='string'&&Number.isFinite(s.pence)&&WORD[s.every]&&/^\d{4}-\d\d-\d\d$/.test(s.date);
@@ -286,7 +283,7 @@ function draw(){
   $('empty').hidden=any;$('have').hidden=!any||!!tab;$('top').hidden=!any||!!tab;$('spend').hidden=!any||!tab;$('tabs').hidden=!any;$('backup').hidden=any&&!!tab;$('add').hidden=false;
   if(!any)return;
   if(tab)drawSpend();
-  const year=live.reduce((t,s)=>t+s.pence*12/s.every,0);
+  const year=live.reduce((t,s)=>t+cur(s)*12/s.every,0);
   $('avg').textContent=gbp(Math.round(year/12));
   $('yr').textContent=`a month on average, ${gbp(year)} a year across ${live.length} active`;
   const t=today(), months=[...Array(12)].map((_,i)=>{
@@ -306,20 +303,25 @@ function when(s){
   const d=next(s),n=Math.round((d-today())/DAY);
   return n===0?'Due today':n===1?'Due tomorrow':n<=14?`Due in ${n} days`:fmt(d,{day:'numeric',month:'short',year:'numeric'});
 }
+function change(s){
+  if(s.cancelled)return'';
+  const k=iso(next(s)),c=steps(s).rows.find(x=>x.from>k);
+  return c?`<br>${gbp(c.pence)} from ${fmt(parse(c.from),long)}`:'';
+}
 function contract(s){
   if(!s.end||s.cancelled)return'';
   const n=Math.round((parse(s.end)-today())/DAY),d=fmt(parse(s.end),long);
   return n<0?`<br>Contract ended ${d}`:`<br><span class="${n<=60?'soon':''}" style="text-align:left">Contract ends ${d}</span>`;
 }
 function drawList(){
-  const A=accts(),cur=$('from').value,gap=subs.some(s=>!s.acct);
-  $('from').innerHTML=opts([['','All accounts'],...A.map(a=>['a:'+a,a]),...(gap?[['none','Account not set']]:[])],cur);$('from').hidden=!A.length;
+  const A=accts(),was=$('from').value,gap=subs.some(s=>!s.acct);
+  $('from').innerHTML=opts([['','All accounts'],...A.map(a=>['a:'+a,a]),...(gap?[['none','Account not set']]:[])],was);$('from').hidden=!A.length;
   const fr=$('from').value;
   const q=$('q').value.trim().toLowerCase(),w=$('show').value,o=$('sort').value;
   const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&s.every===+w))&&(!fr||(fr==='none'?!s.acct:'a:'+s.acct===fr))&&(s.name+' '+s.cat+' '+(s.acct||'')).toLowerCase().includes(q));
-  r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='end'?(a.end||'9999').localeCompare(b.end||'9999'):o==='cost'?b.pence/b.every-a.pence/a.every:next(a)-next(b))||a.name.localeCompare(b.name));
+  r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='end'?(a.end||'9999').localeCompare(b.end||'9999'):o==='cost'?cur(b)/b.every-cur(a)/a.every:next(a)-next(b))||a.name.localeCompare(b.name));
   $('list').innerHTML=r.map(s=>{const soon=!s.cancelled&&next(s)-today()<=7.1*DAY;
-    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(s.pence)}</span><span class="soft" style="text-align:left">${WORD[s.every]}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
+    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(cur(s))}</span><span class="soft" style="text-align:left">${WORD[s.every]}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${change(s)}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
   $('none').hidden=r.length>0;
 }
 function toast(msg,fn){clearTimeout(tt);undo=fn;$('toast').firstChild.textContent=msg;$('toast').lastChild.hidden=!fn;$('toast').hidden=false;tt=setTimeout(()=>$('toast').hidden=true,fn?8000:4000)}
@@ -330,25 +332,26 @@ async function run(p,ok){try{await p();ok?.();return true}catch(e){
   if($('dlg').open){$('err').textContent=m;$('err').hidden=false}else toast(m);return false}}
 const put=s=>db.doc('subs/'+s.id).set(body(s));
 
-function each(){$('pl').textContent=`Price each ${EACH[document.querySelector('[name=every]:checked').value]} (£)`}
+function each(){$('pl').textContent=$('olds').children.length?'Starting price (£)':`Price each ${EACH[document.querySelector('[name=every]:checked').value]} (£)`}
 function open_(s,v){
   edit=s||null;
   $('dt').textContent=s?'Edit subscription':'Add subscription';
   shownDate=s?iso(next(s)):'';
-  v=v||(s?{name:s.name,every:s.every,price:(s.pence/100).toFixed(2),date:shownDate,cat:s.cat,notes:s.notes}:{every:1,date:'',cat:CATS[0]});
+  v=v||(s?{name:s.name,every:s.every,price:(steps(s).first/100).toFixed(2),date:shownDate,cat:s.cat,notes:s.notes}:{every:1,date:'',cat:CATS[0]});
   $('name').value=v.name||'';$('e'+v.every).checked=true;$('price').value=v.price||'';$('date').value=v.date||'';
   $('cat').value=CATS.includes(v.cat)?v.cat:'Other';$('notes').value=v.notes||'';fillAcct(s?.acct);
   $('err').hidden=true;$('more').hidden=!s;if(s)$('stop').textContent=s.cancelled?'Mark as active':'Mark as cancelled';
   $('start').value=s?.start||'';$('end').value=s?.end||'';$('stopped').value=s?.stopped||'';$('stopl').hidden=!s?.cancelled;
-  $('olds').innerHTML='';$('pasth').hidden=true;$('cyc').hidden=true;noAuto=false;for(const p of s?.past||[])oldRow(p);drawCost(s);
+  $('olds').innerHTML='';$('pasth').hidden=true;$('cyc').hidden=true;if(s)for(const p of steps(s).rows)row(p);drawCost(s);
   each();if(!$('dlg').open){$('dlg').showModal();$('dlg').scrollTop=0}
 }
 const vals=()=>({name:$('name').value,every:+document.querySelector('[name=every]:checked').value,price:$('price').value,date:$('date').value,cat:$('cat').value,notes:$('notes').value});
 $('add').onclick=()=>open_();
 $('close').onclick=()=>$('dlg').close();
 $('f').addEventListener('change',()=>{each();$('cyc').hidden=!edit||vals().every===edit.every});
-$('price').addEventListener('change',priceEdited);
-$('addold').onclick=()=>oldRow().querySelector('input').focus();
+$('price').addEventListener('input',priceEdited);
+$('addold').onclick=()=>row().querySelector('input').focus();
+$('conv').onclick=()=>{const n=money($('price').value);$('price').value=(steps(edit).first/100).toFixed(2);$('pasth').hidden=true;row({pence:n,from:iso(next(edit))}).querySelector('.ou').focus()};
 for(const i of[0,1])$('t'+i).onclick=()=>{tab=i;for(const j of[0,1])$('t'+j).setAttribute('aria-pressed',j===i);draw();scrollTo(0,0)};
 for(const i of['sp','sa','sc'])$(i).addEventListener('change',drawSpend);
 $('years').onclick=e=>{const b=e.target.closest('button');if(b){$('sp').value=$('sp').value===b.dataset.y?'':b.dataset.y;drawSpend()}};
@@ -361,14 +364,14 @@ try{const v=localStorage.getItem('subs-sort');if(v)$('sort').value=v}catch{}
 
 $('f').onsubmit=async e=>{
   e.preventDefault();
-  priceEdited();
-  const v=vals(),pence=money(v.price),start=$('start').value,end=$('end').value,stopped=$('stopped').value;
-  const past=[...$('olds').children].map(d=>({pence:money(d.querySelector('.op').value),until:d.querySelector('.ou').value}));
-  const bad=!v.name.trim()?['name','Give it a name.']:pence===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:past.some(p=>p.pence===null||!p.until)?['addold','Fill in the price and date for each earlier price, or remove it.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
+  const v=vals(),first=money(v.price),start=$('start').value,end=$('end').value,stopped=$('stopped').value;
+  const ch=[...$('olds').children].map(d=>({pence:money(d.querySelector('.op').value),from:d.querySelector('.ou').value})).sort((a,b)=>a.from.localeCompare(b.from));
+  const pence=ch.length?ch[ch.length-1].pence:first,past=ch.map((c,i)=>({until:c.from,pence:i?ch[i-1].pence:first}));
+  const bad=!v.name.trim()?['name','Give it a name.']:first===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:ch.some(c=>c.pence===null||!c.from)?['addold','Fill in the new price and date for each price change, or remove it.']:ch.some((c,i)=>i&&c.from===ch[i-1].from)?['addold','Two price changes have the same date.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
   if(bad){$('err').textContent=bad[1];$('err').hidden=false;$(bad[0]).focus();return}
   const typed=$('newacct').value.trim(),pickd=$('acct').value;
   const acct=pickd==='new'?accts().find(a=>a.toLowerCase()===typed.toLowerCase())||typed:pickd.slice(2);
-  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence,start,end,stopped:edit?.cancelled?stopped:'',past:past.sort((a,b)=>a.until.localeCompare(b.until)),since:edit?begin({...edit,start:''}):v.date,every:v.every,cat:v.cat,acct,notes:v.notes.trim(),
+  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence,start,end,stopped:edit?.cancelled?stopped:'',past,since:edit?begin({...edit,start:''}):v.date,every:v.every,cat:v.cat,acct,notes:v.notes.trim(),
     date:edit&&v.date===shownDate&&v.every===edit.every?edit.date:v.date};
   $('save').disabled=true;await run(()=>put(s),()=>$('dlg').close());$('save').disabled=false;
 };
@@ -376,7 +379,7 @@ $('stop').onclick=()=>{const s=edit;run(()=>put(s.cancelled?{...s,cancelled:fals
 $('del').onclick=()=>{const s=edit;run(()=>db.doc('subs/'+s.id).delete(),()=>{$('dlg').close();toast(`${s.name} deleted`,()=>run(()=>put(s)))})};
 $('copy').onclick=async()=>{
   const c=x=>{x=String(x??'');if(/^[=+\-@]/.test(x))x="'"+x;return'"'+x.replace(/"/g,'""')+'"'};
-  const t=[['Name','Price','Billed','Next payment','Category','Paid from','Started','Contract ends','Paid to date','Status','Notes'],...subs.map(s=>[s.name,(s.pence/100).toFixed(2),WORD[s.every],s.cancelled?'':iso(next(s)),s.cat,s.acct||'',s.start,s.end,(total(paid(s))/100).toFixed(2),s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
+  const t=[['Name','Price','Billed','Next payment','Category','Paid from','Started','Contract ends','Paid to date','Status','Notes'],...subs.map(s=>[s.name,(cur(s)/100).toFixed(2),WORD[s.every],s.cancelled?'':iso(next(s)),s.cat,s.acct||'',s.start,s.end,(total(paid(s))/100).toFixed(2),s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
   try{await navigator.clipboard.writeText(t);toast('Copied. Paste it into a spreadsheet or note.')}catch{toast('Copying was blocked on this device.')}
 };
 $('bk').onclick=async()=>{
