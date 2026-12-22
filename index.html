@@ -73,9 +73,10 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
 <section id="have" hidden>
   <div id="tools">
     <h2>All subscriptions</h2>
-    <input id="q" type="search" placeholder="Search name or category" aria-label="Search">
+    <input id="q" type="search" placeholder="Search name, category or account" aria-label="Search">
     <select id="show" aria-label="Show"><option value="">All billing</option><option value="1">Monthly</option><option value="3">Quarterly</option><option value="12">Annual</option><option value="off">Cancelled</option></select>
     <select id="sort" aria-label="Sort"><option value="due">Due soonest</option><option value="cost">Costs most</option><option value="name">Name</option></select>
+    <select id="from" aria-label="Paid from" style="grid-column:1/-1" hidden></select>
   </div>
   <ul id="list"></ul>
   <p class="soft" id="none" hidden>No matches.</p>
@@ -120,6 +121,8 @@ fieldset label:has(:focus-visible){outline:2px solid #fff;outline-offset:2px}
   <label class="half"><span id="pl">Price each month (£)</span><input id="price" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
   <label class="half">Next payment<input id="date" type="date"></label>
   <label>Category<select id="cat"></select></label>
+  <label>Paid from<select id="acct"></select></label>
+  <label id="newl" hidden>Account name<input id="newacct" maxlength="40" autocomplete="off" placeholder="e.g. Joint account"><span class="soft">A nickname is enough. Don't enter account or card numbers.</span></label>
   <label>Notes<textarea id="notes" rows="2" maxlength="500" placeholder="Notice period, which card, login email"></textarea></label>
   <p id="err" role="alert" hidden></p>
   <div class="row"><button type="button" id="close">Close</button><button class="main" id="save">Save</button></div>
@@ -161,6 +164,10 @@ const nextN=(s,t)=>{const a=parse(s.date);let n=Math.max(0,Math.floor(((t.getFul
 const next=s=>nth(s,nextN(s,today()));
 const between=(s,a,b)=>{const r=[];for(let n=nextN(s,a),d;(d=nth(s,n))<b;n++)r.push(d);return r};
 
+const accts=()=>[...new Set(subs.map(s=>s.acct).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+const opts=(a,v)=>a.map(([k,t])=>`<option value="${esc(k)}"${k===v?' selected':''}>${esc(t)}</option>`).join('');
+// Option values carry a prefix so an account can have any name
+const fillAcct=v=>{$('acct').innerHTML=opts([['','Not set'],...accts().map(a=>['a:'+a,a]),['new','Add an account…']],v?'a:'+v:'');$('newacct').value='';$('newl').hidden=true};
 let db,subs=[],pick=0,edit=null,shownDate='',loaded=false,undo=null,tt,drawnDay='';
 const valid=s=>s&&typeof s.name==='string'&&Number.isFinite(s.pence)&&WORD[s.every]&&/^\d{4}-\d\d-\d\d$/.test(s.date);
 
@@ -180,7 +187,9 @@ function draw(){
   const max=Math.max(1,...months.map(m=>m.sum));
   $('bars').innerHTML=months.map((m,i)=>`<button data-i="${i}" aria-pressed="${i===pick}" aria-label="${fmt(m.a,{month:'long',year:'numeric'})}, ${gbp(m.sum)}"><i style="height:${m.sum/max*145}px"></i>${fmt(m.a,{month:'short'}).slice(0,3)}</button>`).join('');
   const m=months[pick];
-  $('month').innerHTML=`<p><b>${pick?fmt(m.a,{month:'long',year:'numeric'}):'Still to pay in '+fmt(m.a,{month:'long'})}</b><b>${gbp(m.sum)}</b></p>`+(m.pays.map(p=>`<p class="soft"><span>${fmt(p.d,{day:'numeric',month:'short'})}, ${esc(p.s.name)}</span><span>${gbp(p.s.pence)}</span></p>`).join('')||'<p class="soft">No payments due.</p>');
+  const split=new Map();for(const p of m.pays)split.set(p.s.acct||'',(split.get(p.s.acct||'')||0)+p.s.pence);
+  const by=[...split].some(([a])=>a)?[...split].sort((a,b)=>b[1]-a[1]).map(([a,n])=>`<p><span>${a?'From '+esc(a):'Account not set'}</span><span>${gbp(n)}</span></p>`).join(''):'';
+  $('month').innerHTML=`<p><b>${pick?fmt(m.a,{month:'long',year:'numeric'}):'Still to pay in '+fmt(m.a,{month:'long'})}</b><b>${gbp(m.sum)}</b></p>`+by+(m.pays.map(p=>`<p class="soft"><span>${fmt(p.d,{day:'numeric',month:'short'})}, ${esc(p.s.name)}</span><span>${gbp(p.s.pence)}</span></p>`).join('')||'<p class="soft">No payments due.</p>');
   drawList();
 }
 function when(s){
@@ -189,11 +198,14 @@ function when(s){
   return n===0?'Due today':n===1?'Due tomorrow':n<=14?`Due in ${n} days`:fmt(d,{day:'numeric',month:'short',year:'numeric'});
 }
 function drawList(){
+  const A=accts(),cur=$('from').value,gap=subs.some(s=>!s.acct);
+  $('from').innerHTML=opts([['','All accounts'],...A.map(a=>['a:'+a,a]),...(gap?[['none','Account not set']]:[])],cur);$('from').hidden=!A.length;
+  const fr=$('from').value;
   const q=$('q').value.trim().toLowerCase(),w=$('show').value,o=$('sort').value;
-  const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&s.every===+w))&&(s.name+' '+s.cat).toLowerCase().includes(q));
+  const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&s.every===+w))&&(!fr||(fr==='none'?!s.acct:'a:'+s.acct===fr))&&(s.name+' '+s.cat+' '+(s.acct||'')).toLowerCase().includes(q));
   r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='cost'?b.pence/b.every-a.pence/a.every:next(a)-next(b))||a.name.localeCompare(b.name));
   $('list').innerHTML=r.map(s=>{const soon=!s.cancelled&&next(s)-today()<=7.1*DAY;
-    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(s.pence)}</span><span class="soft" style="text-align:left">${WORD[s.every]}, ${esc(s.cat)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
+    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(s.pence)}</span><span class="soft" style="text-align:left">${WORD[s.every]}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
   $('none').hidden=r.length>0;
 }
 function toast(msg,fn){clearTimeout(tt);undo=fn;$('toast').firstChild.textContent=msg;$('toast').lastChild.hidden=!fn;$('toast').hidden=false;tt=setTimeout(()=>$('toast').hidden=true,fn?8000:4000)}
@@ -211,7 +223,7 @@ function open_(s,v){
   shownDate=s?iso(next(s)):'';
   v=v||(s?{name:s.name,every:s.every,price:(s.pence/100).toFixed(2),date:shownDate,cat:s.cat,notes:s.notes}:{every:1,date:'',cat:CATS[0]});
   $('name').value=v.name||'';$('e'+v.every).checked=true;$('price').value=v.price||'';$('date').value=v.date||'';
-  $('cat').value=CATS.includes(v.cat)?v.cat:'Other';$('notes').value=v.notes||'';
+  $('cat').value=CATS.includes(v.cat)?v.cat:'Other';$('notes').value=v.notes||'';fillAcct(s?.acct);
   $('err').hidden=true;$('more').hidden=!s;if(s)$('stop').textContent=s.cancelled?'Mark as active':'Mark as cancelled';
   each();if(!$('dlg').open)$('dlg').showModal();
 }
@@ -219,17 +231,20 @@ const vals=()=>({name:$('name').value,every:+document.querySelector('[name=every
 $('add').onclick=()=>open_();
 $('close').onclick=()=>$('dlg').close();
 $('f').addEventListener('change',each);
+$('acct').onchange=()=>{const n=$('acct').value==='new';$('newl').hidden=!n;if(n)$('newacct').focus()};
 $('list').onclick=e=>{const b=e.target.closest('button');if(b)open_(subs.find(s=>s.id===b.dataset.id))};
 $('bars').onclick=e=>{const b=e.target.closest('button');if(b){pick=+b.dataset.i;draw();$('bars').children[pick].focus()}};
-for(const i of['q','show','sort'])$(i).addEventListener('input',()=>{if(i==='sort')try{localStorage.setItem('subs-sort',$('sort').value)}catch{}drawList()});
+for(const i of['q','show','sort','from'])$(i).addEventListener('input',()=>{if(i==='sort')try{localStorage.setItem('subs-sort',$('sort').value)}catch{}drawList()});
 try{const v=localStorage.getItem('subs-sort');if(v)$('sort').value=v}catch{}
 
 $('f').onsubmit=async e=>{
   e.preventDefault();
   const v=vals(),raw=v.price.replace(/[£\s]/g,'').replace(/,(?=\d{3}(\D|$))/g,'');
-  const bad=!v.name.trim()?['name','Give it a name.']:!/^\d+(\.\d{1,2})?$/.test(raw)?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:null;
+  const bad=!v.name.trim()?['name','Give it a name.']:!/^\d+(\.\d{1,2})?$/.test(raw)?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
   if(bad){$('err').textContent=bad[1];$('err').hidden=false;$(bad[0]).focus();return}
-  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence:Math.round(+raw*100),every:v.every,cat:v.cat,notes:v.notes.trim(),
+  const typed=$('newacct').value.trim(),pickd=$('acct').value;
+  const acct=pickd==='new'?accts().find(a=>a.toLowerCase()===typed.toLowerCase())||typed:pickd.slice(2);
+  const s={...(edit||{id:db.collection('subs').doc().id,cancelled:false}),name:v.name.trim(),pence:Math.round(+raw*100),every:v.every,cat:v.cat,acct,notes:v.notes.trim(),
     date:edit&&v.date===shownDate&&v.every===edit.every?edit.date:v.date};
   $('save').disabled=true;await run(()=>put(s),()=>$('dlg').close());$('save').disabled=false;
 };
@@ -237,7 +252,7 @@ $('stop').onclick=()=>{const s=edit;run(()=>put({...s,cancelled:!s.cancelled}),(
 $('del').onclick=()=>{const s=edit;run(()=>db.doc('subs/'+s.id).delete(),()=>{$('dlg').close();toast(`${s.name} deleted`,()=>run(()=>put(s)))})};
 $('copy').onclick=async()=>{
   const c=x=>{x=String(x??'');if(/^[=+\-@]/.test(x))x="'"+x;return'"'+x.replace(/"/g,'""')+'"'};
-  const t=[['Name','Price','Billed','Next payment','Category','Status','Notes'],...subs.map(s=>[s.name,(s.pence/100).toFixed(2),WORD[s.every],s.cancelled?'':iso(next(s)),s.cat,s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
+  const t=[['Name','Price','Billed','Next payment','Category','Paid from','Status','Notes'],...subs.map(s=>[s.name,(s.pence/100).toFixed(2),WORD[s.every],s.cancelled?'':iso(next(s)),s.cat,s.acct||'',s.cancelled?'Cancelled':'Active',s.notes])].map(r=>r.map(c).join(',')).join('\n');
   try{await navigator.clipboard.writeText(t);toast('Copied. Paste it into a spreadsheet or note.')}catch{toast('Copying was blocked on this device.')}
 };
 $('bk').onclick=async()=>{
