@@ -285,7 +285,7 @@ const steps=s=>{const all=[...s.past.map(p=>p.pence),s.pence];return{first:all[0
 const cur=s=>s.cancelled?s.pence:priceAt(s,next(s));
 function row(p){
   const d=document.createElement('div');d.className='old';
-  d.innerHTML='<label>Changed on<input type="date" class="ou"></label><label>New price (£)<input inputmode="decimal" class="op" autocomplete="off" placeholder="0.00"></label><button type="button" aria-label="Remove this price change">×</button><p></p>';
+  d.innerHTML='<label>Changed on<input type="date" class="ou"></label><label>Price (£)<input inputmode="decimal" class="op" autocomplete="off" placeholder="0.00"></label><button type="button" aria-label="Remove this price change">×</button><p></p>';
   d.querySelector('.op').value=p?.pence!=null?(p.pence/100).toFixed(2):'';d.querySelector('.ou').value=p?.from||'';
   d.querySelector('button').onclick=()=>{d.remove();timeline()};
   $('olds').append(d);timeline();return d;
