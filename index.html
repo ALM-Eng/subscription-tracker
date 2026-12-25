@@ -117,7 +117,7 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
 <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
 
 <style>
-dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:min(100%,520px);max-width:none;max-height:100%;margin:auto auto 0;border-radius:22px 22px 0 0;border-top:1px solid var(--line)}
+dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:min(100%,520px);max-width:none;max-height:calc(100% - env(safe-area-inset-top,0px) - 10px);overflow-y:auto;overscroll-behavior:contain;margin:auto auto 0;border-radius:22px 22px 0 0;border-top:1px solid var(--line)}
 @media(min-width:600px){dialog{margin:auto;border-radius:22px}}
 dialog::backdrop{background:#000a}
 form{padding:20px 16px calc(20px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}
@@ -387,6 +387,10 @@ function each(){
   const ten=$('e10').checked,m=+$('ten').value;$('tenl').hidden=!ten;$('tenh').textContent=`No payments in ${MON[(m+9)%12]} and ${MON[(m+10)%12]}.`;
   $('pl').textContent=`Price each ${EACH[document.querySelector('[name=every]:checked').value]}`;timeline();
 }
+// iPhones scroll the page behind an open dialog, so pin it in place until the form closes
+let pageY=0;
+function lock(){pageY=scrollY;Object.assign(document.body.style,{position:'fixed',top:-pageY+'px',left:0,right:0})}
+$('dlg').addEventListener('close',()=>{if($('dlg').open)return;Object.assign(document.body.style,{position:'',top:'',left:'',right:''});scrollTo(0,pageY)});
 function open_(s,v){
   edit=s||null;
   $('dt').textContent=s?'Edit subscription':'Add subscription';
@@ -397,7 +401,7 @@ function open_(s,v){
   $('err').hidden=true;$('more').hidden=!s;if(s)$('stop').textContent=s.cancelled?'Mark as active':'Mark as cancelled';
   $('start').value=s?.start||'';$('end').value=s?.end||'';$('stopped').value=s?.stopped||'';$('stopl').hidden=!s?.cancelled;
   $('olds').innerHTML='';$('pasth').hidden=true;$('cyc').hidden=true;if(s)for(const p of steps(s).rows)row(p);drawCost(s);
-  each();if(!$('dlg').open){$('dlg').showModal();$('dlg').scrollTop=0}
+  each();if(!$('dlg').open){lock();$('dlg').showModal();$('dlg').scrollTop=0}
 }
 const vals=()=>({name:$('name').value,every:+document.querySelector('[name=every]:checked').value,price:$('price').value,date:$('date').value,cat:$('cat').value,notes:$('notes').value});
 $('add').onclick=()=>open_();
