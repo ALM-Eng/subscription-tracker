@@ -192,7 +192,7 @@ fieldset label:has(:focus-visible){outline:2px solid #fff;outline-offset:2px}
     <div class="old" id="r0"><label>Started (optional)<input id="start" type="date"></label><label>Price (£)<input id="price" inputmode="decimal" autocomplete="off" placeholder="0.00"></label><p></p></div>
     <div id="pasth" hidden><p class="soft" style="margin:0 0 8px">This corrects the price for past payments too. Did it change on a certain date instead?</p><button type="button" id="conv" style="margin-bottom:12px">Yes, set the date it changed</button></div>
     <div id="olds"></div>
-    <button type="button" id="addold" style="width:100%">Add a price change</button>
+    <div class="row"><button type="button" id="addfirst">Add earlier price</button><button type="button" id="addold">Add later price</button></div>
     <p id="sofar"><span>Paid so far</span><span></span></p>
   </div>
   <label id="stopl" hidden>Cancelled on<input id="stopped" type="date"></label>
@@ -315,27 +315,41 @@ function row(p){
 }
 // Rows as entered, oldest first; undated ones go last
 const readRows=()=>[...$('olds').children].map(el=>({el,pence:money(el.querySelector('.op').value),from:el.querySelector('.ou').value})).sort((a,b)=>(a.from||'9999').localeCompare(b.from||'9999'));
-const sortRows=()=>{for(const x of readRows())$('olds').append(x.el)};
+// The dates decide the order: whichever dated price is earliest is the starting one, wherever it was typed
+// If the start date itself was what changed, leave the order alone so a slip shows as an error on saving
+let startLast=false;
+function ordered(){
+  const start=$('start').value,first=money($('price').value),rows=readRows(),ok=rows.filter(x=>x.from&&x.pence!==null);
+  if(startLast||!start||first===null||!ok.some(x=>x.from<start))return{start,first,firstEl:$('r0'),ok,moved:false};
+  const [h,...rest]=[{el:$('r0'),from:start,pence:first},...ok].sort((a,b)=>a.from.localeCompare(b.from));
+  return{start:h.from,first:h.pence,firstEl:h.el,ok:rest,moved:true};
+}
+// Put the boxes themselves in date order
+function sortRows(){
+  const o=ordered();
+  if(o.moved){
+    const open=readRows().filter(x=>!x.from||x.pence===null);
+    $('start').value=o.start;$('price').value=(o.first/100).toFixed(2);$('olds').innerHTML='';
+    for(const x of o.ok)row(x);for(const x of open)$('olds').append(x.el);
+  }else for(const x of readRows())$('olds').append(x.el);
+  timeline();
+}
 const toPrices=(first,ch)=>({pence:ch.length?ch[ch.length-1].pence:first,past:ch.map((c,i)=>({until:c.from,pence:i?ch[i-1].pence:first}))});
 // Notes beside each price, plus a running total, as the form is filled in
 function timeline(){
-  const k=iso(today()),first=money($('price').value),rows=readRows(),ok=rows.filter(x=>x.from&&x.pence!==null);
+  const k=iso(today()),{start,first,firstEl,ok}=ordered(),rows=readRows();
   let live=null;for(const x of ok)if(x.from<=k)live=x;
   const off=edit?.cancelled,now=off?'Last price':'Price now';
-  $('r0').className='old'+(!live&&first!==null?' now':'')+(rows.length?'':' last');
-  $('r0').querySelector('p').textContent=first===null?'':live?'First price':now;
-  const lastEl=$('olds').lastElementChild;let prev=first;
-  for(const x of rows){
-    x.el.className='old'+(x===live?' now':'')+(x.el===lastEl?' last':'');
-    let t='';
-    if(ok.includes(x)){
-      const n=prev===null?0:x.pence-prev,by=n&&prev?` (${Math.round(Math.abs(n)/prev*100)}%)`:'';
-      t=[x===live?now:x.from>k?'Upcoming':'',prev===null?'':n>0?`up ${gbp(n)}${by}`:n<0?`down ${gbp(-n)}${by}`:'no change'].filter(Boolean).join(', ');
-      t=t.charAt(0).toUpperCase()+t.slice(1);prev=x.pence;
-    }
-    x.el.querySelector('p').textContent=t;
+  const lastEl=$('olds').lastElementChild,all=[$('r0'),...rows.map(x=>x.el)];
+  for(const el of all){el.className='old'+(el===(live?live.el:first!==null?firstEl:null)?' now':'')+(el===(lastEl||$('r0'))?' last':'');el.querySelector('p').textContent=''}
+  if(first!==null)firstEl.querySelector('p').textContent=live?'First price':now;
+  let prev=first;
+  for(const x of ok){
+    const n=prev===null?0:x.pence-prev,by=n&&prev?` (${Math.round(Math.abs(n)/prev*100)}%)`:'';
+    const t=[x===live?now:x.from>k?'Upcoming':'',prev===null?'':n>0?`up ${gbp(n)}${by}`:n<0?`down ${gbp(-n)}${by}`:'no change'].filter(Boolean).join(', ');
+    x.el.querySelector('p').textContent=t.charAt(0).toUpperCase()+t.slice(1);prev=x.pence;
   }
-  const v=vals(),start=$('start').value,out=$('sofar').lastElementChild;
+  const v=vals(),out=$('sofar').lastElementChild;
   if(first===null||!v.date||(start&&start>v.date)){out.textContent='–';return}
   const ten=v.every===10?+$('ten').value:0,stopped=$('stopped').value;
   const d={cancelled:!!off,stopped,gaps:edit?.gaps||[],start,since:edit?begin({...edit,start:''}):v.date,every:ten?1:v.every,ten,...toPrices(first,ok),
@@ -437,15 +451,25 @@ function open_(s,v){
   $('cat').value=CATS.includes(v.cat)?v.cat:'Other';$('notes').value=v.notes||'';fillAcct(s?.acct);
   $('err').hidden=true;$('more').hidden=!s;if(s)$('stop').textContent=s.cancelled?'Mark as active':'Mark as cancelled';
   $('start').value=s?.start||'';$('end').value=s?.end||'';$('stopped').value=s?.stopped||'';$('stopl').hidden=!s?.cancelled;
-  $('olds').innerHTML='';$('pasth').hidden=true;$('cyc').hidden=true;if(s)for(const p of steps(s).rows)row(p);drawCost(s);
+  startLast=false;$('olds').innerHTML='';$('pasth').hidden=true;$('cyc').hidden=true;if(s)for(const p of steps(s).rows)row(p);drawCost(s);
   each();if(!$('dlg').open){lock();$('dlg').showModal();$('dlg').scrollTop=0}
 }
 const vals=()=>({name:$('name').value,every:+document.querySelector('[name=every]:checked').value,price:$('price').value,date:$('date').value,cat:$('cat').value,notes:$('notes').value});
 $('add').onclick=()=>open_();
 $('close').onclick=()=>$('dlg').close();
 $('f').addEventListener('change',()=>{each();$('cyc').hidden=!edit||vals().every===bill(edit)});
-$('price').addEventListener('input',priceEdited);$('f').addEventListener('input',timeline);
+$('price').addEventListener('input',priceEdited);$('f').addEventListener('input',e=>{if(e.target.id==='start')startLast=true;else if(e.target.className==='ou')startLast=false;timeline()});
 $('addold').onclick=()=>{sortRows();$('pasth').hidden=true;row().querySelector('input').focus()};
+$('addfirst').onclick=()=>{
+  sortRows();$('pasth').hidden=true;const p=money($('price').value);
+  if(p!==null){$('olds').prepend(row({pence:p,from:$('start').value}));$('start').value='';$('price').value='';timeline()}
+  $('start').focus();
+};
+// Once a price row is finished with, move it to its place. Wait for the tap to land first
+$('past').addEventListener('focusout',()=>setTimeout(()=>{
+  if(!$('dlg').open||$('past').contains(document.activeElement)&&document.activeElement.matches('input'))return;
+  if(readRows().every(x=>x.from&&x.pence!==null)&&ordered().moved)sortRows();
+},350));
 $('conv').onclick=()=>{const n=money($('price').value);$('price').value=(steps(edit).first/100).toFixed(2);$('pasth').hidden=true;row({pence:n,from:iso(next(edit))}).querySelector('.ou').focus()};
 for(const i of[0,1])$('t'+i).onclick=()=>{tab=i;for(const j of[0,1])$('t'+j).setAttribute('aria-pressed',j===i);draw();scrollTo(0,0)};
 for(const i of['sp','sa','sc'])$(i).addEventListener('change',drawSpend);
@@ -463,11 +487,11 @@ try{const v=localStorage.getItem('subs-sort');if(v)$('sort').value=v}catch{}
 
 $('f').onsubmit=async e=>{
   e.preventDefault();
+  sortRows();
   const v=vals(),first=money(v.price),start=$('start').value,end=$('end').value,stopped=$('stopped').value;
-  sortRows();timeline();
   const ch=readRows(),{pence,past}=toPrices(first,ch);
   const ten=v.every===10?+$('ten').value:0;
-  const bad=!v.name.trim()?['name','Give it a name.']:first===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:free({ten},parse(v.date))?['date',`${MON[parse(v.date).getMonth()]} is one of your two free months. Choose the next date you will pay.`]:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:ch.some(c=>c.pence===null||!c.from)?['addold','Fill in the date and new price for each price change, or remove it with ×.']:ch.some((c,i)=>i&&c.from===ch[i-1].from)?['addold','Two price changes have the same date.']:start&&ch.length&&ch[0].from<=start?['start','The first price change needs to be after the start date.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
+  const bad=!v.name.trim()?['name','Give it a name.']:first===null?['price','Enter the price in pounds, such as 9.99.']:!v.date?['date','Choose the next payment date.']:free({ten},parse(v.date))?['date',`${MON[parse(v.date).getMonth()]} is one of your two free months. Choose the next date you will pay.`]:start&&start>v.date?['start','The start date is after the next payment.']:start&&end&&end<start?['end','The contract ends before it starts.']:edit?.cancelled&&stopped&&stopped>iso(today())?['stopped','The cancellation date is in the future.']:ch.some(c=>c.pence===null||!c.from)?['addold','Fill in the date and new price for each price change, or remove it with ×.']:ch.some((c,i)=>i&&c.from===ch[i-1].from)?['addold','Two price changes have the same date.']:start&&ch.length&&ch[0].from<start?['start','The start date is after one of your price changes. Check the dates.']:start&&ch.length&&ch[0].from===start?['start','A price change has the same date as the start. Change one of the dates.']:$('acct').value==='new'&&!$('newacct').value.trim()?['newacct','Give the account a name.']:null;
   if(bad){$('err').textContent=bad[1];$('err').hidden=false;$(bad[0]).focus();return}
   const typed=$('newacct').value.trim(),pickd=$('acct').value;
   const acct=pickd==='new'?accts().find(a=>a.toLowerCase()===typed.toLowerCase())||typed:pickd.slice(2);
