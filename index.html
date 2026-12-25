@@ -62,6 +62,25 @@ button{min-height:44px;border:0;border-radius:12px;background:var(--up);padding:
 #tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:40px 0 8px}
 #tools h2{grid-column:1/-1;margin-bottom:6px}
 #tools input{grid-column:1/-1}
+#lh{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
+#lh h2{margin:0}
+#list.pick button{position:relative;padding-left:40px}
+#list.pick button::before{content:"";position:absolute;left:2px;top:50%;width:24px;height:24px;margin-top:-12px;border:2px solid var(--dusk);border-radius:50%}
+#list.pick [aria-pressed=true]::before{background:var(--rose);border-color:var(--rose)}
+#list.pick [aria-pressed=true]::after{content:"";position:absolute;left:11px;top:50%;width:6px;height:12px;margin-top:-8px;border:solid #1a0f1f;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+#sum{position:fixed;left:0;right:0;bottom:0;background:var(--up);border-top:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -8px 30px #0009;padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px))}
+#sum>div{max-width:688px;margin:auto}
+#sum .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#sum .top b{font-weight:600}
+#sum .top span{display:flex;gap:6px}
+#sum button{background:var(--bg);padding:0 14px}
+#sum .main{background:var(--rose)}
+#sum dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:10px 0 0}
+#sum dt{font-size:14px;color:var(--soft)}
+#sum dd{margin:0;font:600 20px/1.25 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+#sum dl :first-child dd{color:var(--rose)}
+#sumn{margin:8px 0 0}
+body.picking main{padding-bottom:300px}
 input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--up);padding:10px 12px;font-size:16px}
 ::placeholder{color:var(--soft)}
 #list{list-style:none;margin:0;padding:0}
@@ -96,7 +115,7 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
 <section id="empty" hidden><h2>Nothing tracked yet</h2><p class="soft">Add your first subscription and this screen will show what you pay a month, what's due next and which months cost the most.</p></section>
 <section id="have" hidden>
   <div id="tools">
-    <h2>All subscriptions</h2>
+    <div id="lh"><h2>All subscriptions</h2><button id="selb" aria-pressed="false">Select</button></div>
     <input id="q" type="search" placeholder="Search name, category or account" aria-label="Search">
     <select id="show" aria-label="Show"><option value="">All billing</option><option value="1">Monthly</option><option value="3">Quarterly</option><option value="12">Annual</option><option value="10">10 months a year</option><option value="off">Cancelled</option></select>
     <select id="sort" aria-label="Sort"><option value="due">Due soonest</option><option value="cost">Costs most</option><option value="name">Name</option><option value="end">Contract ending</option></select>
@@ -114,6 +133,10 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
 </section>
 </main>
 <button id="add" class="main" hidden>Add subscription</button>
+<section id="sum" aria-label="Selected subscriptions" hidden><div>
+  <div class="top"><b id="sumc" role="status"></b><span><button id="all"></button><button id="done" class="main">Done</button></span></div>
+  <dl id="sumd"></dl><p id="sumn" class="soft"></p>
+</div></section>
 <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
 
 <style>
@@ -364,6 +387,19 @@ function contract(s){
   const n=Math.round((parse(s.end)-today())/DAY),d=fmt(parse(s.end),long);
   return n<0?`<br>Contract ended ${d}`:`<br><span class="${n<=60?'soon':''}" style="text-align:left">Contract ends ${d}</span>`;
 }
+// Select mode: tick several subscriptions and see what they add up to
+let picking=false,shown=[];const sel=new Set();
+function drawSum(){
+  const on=picking&&!tab&&subs.length>0;$('sum').hidden=!on;$('add').hidden=on||!loaded;document.body.classList.toggle('picking',on);
+  if(!on)return;
+  const S=subs.filter(s=>sel.has(s.id)),live=S.filter(s=>!s.cancelled),yr=l=>l.reduce((n,s)=>n+cur(s)*perYear(s),0),y=yr(live),all=yr(subs.filter(s=>!s.cancelled)),pays=S.flatMap(paid);
+  $('sumc').textContent=S.length?`${S.length} selected`:'Tap the ones to add up';
+  $('all').textContent=shown.length&&shown.every(s=>sel.has(s.id))?'Clear':'Select all';
+  $('sumd').innerHTML=[['Cost a year',y],['Average a month',Math.round(y/12)],['Last 12 months',total(pays.filter(inPeriod('12')))],['Paid so far',total(pays)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${gbp(b)}</dd></div>`).join('');
+  const k=iso(today()),tied=live.filter(s=>s.end&&s.end>=k).sort((a,b)=>a.end.localeCompare(b.end)),off=S.length-live.length,nos=S.filter(s=>!s.start).length;
+  $('sumn').textContent=[y&&all?`${Math.round(y/all*100)}% of your yearly cost.`:'',tied.length?`In contract: ${tied.slice(0,2).map(s=>`${s.name} until ${fmt(parse(s.end),long)}`).join(', ')}${tied.length>2?` and ${tied.length-2} more`:''}.`:'',off?`${off} already cancelled, so not in the yearly cost.`:'',nos?`${nos} without a start date, so paid so far may be low.`:''].filter(Boolean).join(' ');
+}
+function setPick(v){picking=v;sel.clear();$('selb').textContent=v?'Cancel':'Select';$('selb').setAttribute('aria-pressed',v);drawList()}
 function drawList(){
   const A=accts(),was=$('from').value,gap=subs.some(s=>!s.acct);
   $('from').innerHTML=opts([['','All accounts'],...A.map(a=>['a:'+a,a]),...(gap?[['none','Account not set']]:[])],was);$('from').hidden=!A.length;
@@ -371,8 +407,9 @@ function drawList(){
   const q=$('q').value.trim().toLowerCase(),w=$('show').value,o=$('sort').value;
   const r=subs.filter(s=>(w==='off'?s.cancelled:!w||(!s.cancelled&&bill(s)===+w))&&(!fr||(fr==='none'?!s.acct:'a:'+s.acct===fr))&&(s.name+' '+s.cat+' '+(s.acct||'')).toLowerCase().includes(q));
   r.sort((a,b)=>!!a.cancelled-!!b.cancelled||(o==='name'?0:o==='end'?(a.end||'9999').localeCompare(b.end||'9999'):o==='cost'?cur(b)*perYear(b)-cur(a)*perYear(a):next(a)-next(b))||a.name.localeCompare(b.name));
+  shown=r;$('list').className=picking?'pick':'';for(const i of sel)if(!subs.some(s=>s.id===i))sel.delete(i);drawSum();
   $('list').innerHTML=r.map(s=>{const soon=!s.cancelled&&next(s)-today()<=7.1*DAY;
-    return`<li><button data-id="${esc(s.id)}" class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(cur(s))}</span><span class="soft" style="text-align:left">${kind(s)}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${change(s)}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
+    return`<li><button data-id="${esc(s.id)}"${picking?` aria-pressed="${sel.has(s.id)}"`:''} class="${s.cancelled?'off':''}"><b>${esc(s.name)}</b><span>${gbp(cur(s))}</span><span class="soft" style="text-align:left">${kind(s)}, ${esc(s.cat)}${s.acct?'<br>From '+esc(s.acct):''}${change(s)}${contract(s)}</span><span class="soft ${soon?'soon':''}" style="text-align:right">${when(s)}</span></button></li>`}).join('');
   $('none').hidden=r.length>0;
 }
 function toast(msg,fn){clearTimeout(tt);undo=fn;$('toast').firstChild.textContent=msg;$('toast').lastChild.hidden=!fn;$('toast').hidden=false;tt=setTimeout(()=>$('toast').hidden=true,fn?8000:4000)}
@@ -415,7 +452,11 @@ for(const i of['sp','sa','sc'])$(i).addEventListener('change',drawSpend);
 $('years').onclick=e=>{const b=e.target.closest('button');if(b){$('sp').value=$('sp').value===b.dataset.y?'':b.dataset.y;drawSpend()}};
 $('bysub').onclick=e=>{const b=e.target.closest('button');if(b)open_(subs.find(s=>s.id===b.dataset.id))};
 $('acct').onchange=()=>{const n=$('acct').value==='new';$('newl').hidden=!n;if(n)$('newacct').focus()};
-$('list').onclick=e=>{const b=e.target.closest('button');if(b)open_(subs.find(s=>s.id===b.dataset.id))};
+$('selb').onclick=()=>setPick(!picking);$('done').onclick=()=>setPick(false);
+$('all').onclick=()=>{const every=shown.length&&shown.every(s=>sel.has(s.id));if(every)sel.clear();else for(const s of shown)sel.add(s.id);drawList()};
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(picking){const i=b.dataset.id,on=!sel.has(i);on?sel.add(i):sel.delete(i);b.setAttribute('aria-pressed',on);drawSum();return}
+  open_(subs.find(s=>s.id===b.dataset.id))};
 $('bars').onclick=e=>{const b=e.target.closest('button');if(b){pick=+b.dataset.i;draw();$('bars').children[pick].focus()}};
 for(const i of['q','show','sort','from'])$(i).addEventListener('input',()=>{if(i==='sort')try{localStorage.setItem('subs-sort',$('sort').value)}catch{}drawList()});
 try{const v=localStorage.getItem('subs-sort');if(v)$('sort').value=v}catch{}
