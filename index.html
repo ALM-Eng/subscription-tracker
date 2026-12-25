@@ -80,7 +80,9 @@ button{min-height:44px;border:0;border-radius:12px;background:var(--up);padding:
 #sum dd{margin:0;font:600 20px/1.25 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
 #sum dl :first-child dd{color:var(--rose)}
 #sumn{margin:8px 0 0}
-body.picking main{padding-bottom:300px}
+#incl{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:6px;font-size:15px;color:var(--ink);cursor:pointer}
+#incl input{flex:none;width:24px;height:24px;min-height:0;margin:0;accent-color:var(--rose)}
+
 input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--up);padding:10px 12px;font-size:16px}
 ::placeholder{color:var(--soft)}
 #list{list-style:none;margin:0;padding:0}
@@ -135,7 +137,7 @@ input,select,textarea{width:100%;min-height:48px;border:1px solid var(--line);bo
 <button id="add" class="main" hidden>Add subscription</button>
 <section id="sum" aria-label="Selected subscriptions" hidden><div>
   <div class="top"><b id="sumc" role="status"></b><span><button id="all"></button><button id="done" class="main">Done</button></span></div>
-  <dl id="sumd"></dl><p id="sumn" class="soft"></p>
+  <dl id="sumd"></dl><label id="incl" hidden><input type="checkbox" id="inc" checked><span></span></label><p id="sumn" class="soft"></p>
 </div></section>
 <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
 
@@ -304,8 +306,8 @@ function drawCost(s){
 }
 // The form shows a starting price then dated changes. Stored as earlier prices ('past') plus the latest price.
 const steps=s=>{const all=[...s.past.map(p=>p.pence),s.pence];return{first:all[0],rows:s.past.map((p,i)=>({from:p.until,pence:all[i+1]}))}};
-// What the next payment will cost
-const cur=s=>s.cancelled?s.pence:priceAt(s,next(s));
+// The latest price: what the next payment will cost, or the last price before it was cancelled
+const cur=s=>s.cancelled?(s.stopped?priceAt(s,parse(s.stopped)):s.pence):priceAt(s,next(s));
 function row(p){
   const d=document.createElement('div');d.className='old';
   d.innerHTML='<label>Changed on<input type="date" class="ou"></label><label>Price (£)<input inputmode="decimal" class="op" autocomplete="off" placeholder="0.00"></label><button type="button" aria-label="Remove this price change">×</button><p></p>';
@@ -373,7 +375,7 @@ function draw(){
   if(tab)drawSpend();
   const year=live.reduce((t,s)=>t+cur(s)*perYear(s),0);
   $('avg').textContent=gbp(Math.round(year/12));
-  $('yr').textContent=`a month on average, ${gbp(year)} a year across ${live.length} active`;
+  $('yr').textContent=`a month at current prices, ${gbp(year)} a year across ${live.length} active`;
   const t=today(), months=[...Array(12)].map((_,i)=>{
     const a=new Date(t.getFullYear(),t.getMonth()+i,1),b=new Date(t.getFullYear(),t.getMonth()+i+1,1);
     const pays=live.flatMap(s=>between(s,i?a:t,b).map(d=>({s,d,pence:priceAt(s,d)}))).sort((x,y)=>x.d-y.d);
@@ -404,15 +406,19 @@ function contract(s){
 // Select mode: tick several subscriptions and see what they add up to
 let picking=false,shown=[];const sel=new Set();
 function drawSum(){
-  const on=picking&&!tab&&subs.length>0;$('sum').hidden=!on;$('add').hidden=on||!loaded;document.body.classList.toggle('picking',on);
+  const on=picking&&!tab&&subs.length>0;$('sum').hidden=!on;$('add').hidden=on||!loaded;document.querySelector('main').style.paddingBottom='';
   if(!on)return;
-  const S=subs.filter(s=>sel.has(s.id)),live=S.filter(s=>!s.cancelled),yr=l=>l.reduce((n,s)=>n+cur(s)*perYear(s),0),y=yr(live),all=yr(subs.filter(s=>!s.cancelled)),pays=S.flatMap(paid);
+  const S=subs.filter(s=>sel.has(s.id)),live=S.filter(s=>!s.cancelled),yr=l=>l.reduce((n,s)=>n+cur(s)*perYear(s),0),y=yr(live),all=yr(subs.filter(s=>!s.cancelled)),pays=S.flatMap(paid),gone=S.filter(s=>s.cancelled),gy=yr(gone),add=$('inc').checked?gy:0;
+  $('incl').hidden=!gone.length;$('incl').lastChild.textContent=`Include ${gone.length} cancelled in the cost`;
   $('sumc').textContent=S.length?`${S.length} selected`:'Tap the ones to add up';
   $('all').textContent=shown.length&&shown.every(s=>sel.has(s.id))?'Clear':'Select all';
-  $('sumd').innerHTML=[['Cost a year',y],['Average a month',Math.round(y/12)],['Last 12 months',total(pays.filter(inPeriod('12')))],['Paid so far',total(pays)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${gbp(b)}</dd></div>`).join('');
-  const k=iso(today()),tied=live.filter(s=>s.end&&s.end>=k).sort((a,b)=>a.end.localeCompare(b.end)),off=S.length-live.length,nos=S.filter(s=>!s.start).length;
-  $('sumn').textContent=[y&&all?`${Math.round(y/all*100)}% of your yearly cost.`:'',tied.length?`In contract: ${tied.slice(0,2).map(s=>`${s.name} until ${fmt(parse(s.end),long)}`).join(', ')}${tied.length>2?` and ${tied.length-2} more`:''}.`:'',off?`${off} already cancelled, so not in the yearly cost.`:'',nos?`${nos} without a start date, so paid so far may be low.`:''].filter(Boolean).join(' ');
+  $('sumd').innerHTML=[['Cost a year',y+add],['Cost a month',Math.round((y+add)/12)],['Paid in last 12 months',total(pays.filter(inPeriod('12')))],['Paid so far',total(pays)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${gbp(b)}</dd></div>`).join('');
+  const k=iso(today()),tied=live.filter(s=>s.end&&s.end>=k).sort((a,b)=>a.end.localeCompare(b.end)),nos=S.filter(s=>!s.start).length;
+  $('sumn').textContent=[y&&all?`${gone.length?'The active ones are ':''}${Math.round(y/all*100)}% of your current yearly cost.`:'',tied.length?`In contract: ${tied.slice(0,2).map(s=>`${s.name} until ${fmt(parse(s.end),long)}`).join(', ')}${tied.length>2?` and ${tied.length-2} more`:''}.`:'',add?`Includes ${gbp(add)} a year for cancelled ones at their last price.`:'',nos?`${nos} without a start date, so paid so far may be low.`:''].filter(Boolean).join(' ');
+  document.querySelector('main').style.paddingBottom=$('sum').offsetHeight+32+'px';
 }
+$('inc').onchange=()=>{try{localStorage.setItem('subs-inc',$('inc').checked?'1':'0')}catch{}drawSum()};
+try{$('inc').checked=localStorage.getItem('subs-inc')!=='0'}catch{}
 function setPick(v){picking=v;sel.clear();$('selb').textContent=v?'Cancel':'Select';$('selb').setAttribute('aria-pressed',v);drawList()}
 function drawList(){
   const A=accts(),was=$('from').value,gap=subs.some(s=>!s.acct);
